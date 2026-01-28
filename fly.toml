@@ -1,0 +1,31 @@
+# Fly.io deployment. Singapore is the closest region to the Supabase project
+# (ap-southeast-1), which keeps redirect DB lookups on cache miss fast.
+#
+#   fly launch --copy-config --no-deploy
+#   fly secrets set DATABASE_URL='postgresql://...' BASE_URL='https://<app>.fly.dev' HASH_SECRET="$(openssl rand -hex 16)"
+#   fly deploy
+
+app = "snip-links"
+primary_region = "sin"
+
+[build]
+
+[env]
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

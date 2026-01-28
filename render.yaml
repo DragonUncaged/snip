@@ -1,0 +1,19 @@
+# Render blueprint. Push this repo to GitHub, then on render.com:
+# New -> Blueprint -> pick the repo. Set DATABASE_URL and BASE_URL when asked.
+# The free plan sleeps after idle periods (cold start ~30s) — fine for a demo,
+# upgrade the plan for real traffic.
+services:
+  - type: web
+    name: snip
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        sync: false # paste the Supabase session-pooler URL in the dashboard
+      - key: BASE_URL
+        sync: false # https://<service>.onrender.com (or your custom domain)
+      - key: HASH_SECRET
+        generateValue: true
