@@ -78,36 +78,3 @@ export function extractCode(input: string): string {
     return trimmed;
   }
 }
-
-// Recently created links, kept client-side only (localStorage) so people can
-// find their admin tokens and stats again. Nothing is tied to an account.
-export type RecentLink = {
-  code: string;
-  short_url: string;
-  target_url: string;
-  admin_token?: string;
-  created_at: string;
-};
-
-const RECENT_KEY = "snip.recent";
-
-export function loadRecent(): RecentLink[] {
-  if (typeof window === "undefined") return [];
-  try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-}
-
-export function saveRecent(link: RecentLink) {
-  const list = [link, ...loadRecent().filter((l) => l.code !== link.code)];
-  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 20)));
-}
-
-export function removeRecent(code: string) {
-  localStorage.setItem(
-    RECENT_KEY,
-    JSON.stringify(loadRecent().filter((l) => l.code !== code))
-  );
-}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   Scissors,
@@ -33,14 +33,8 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 
-import {
-  createLink,
-  loadRecent,
-  removeRecent,
-  saveRecent,
-  type LinkInfo,
-  type RecentLink,
-} from "@/lib/api";
+import { createLink, type LinkInfo } from "@/lib/api";
+import { removeRecent, saveRecent, useRecentLinks } from "@/lib/recent";
 
 const EXPIRY_OPTIONS = [
   { label: "Never", minutes: 0 },
@@ -76,9 +70,7 @@ export default function Home() {
   const [maxClicks, setMaxClicks] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LinkInfo | null>(null);
-  const [recent, setRecent] = useState<RecentLink[]>([]);
-
-  useEffect(() => setRecent(loadRecent()), []);
+  const recent = useRecentLinks();
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -99,7 +91,6 @@ export default function Home() {
         admin_token: link.admin_token,
         created_at: link.created_at,
       });
-      setRecent(loadRecent());
       setUrl("");
       setAlias("");
       setMaxClicks("");
@@ -331,10 +322,7 @@ export default function Home() {
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Remove from this list"
-                  onClick={() => {
-                    removeRecent(l.code);
-                    setRecent(loadRecent());
-                  }}
+                  onClick={() => removeRecent(l.code)}
                 >
                   <Trash2 />
                 </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -38,11 +38,11 @@ import {
   deleteLink,
   extractCode,
   fetchStats,
-  removeRecent,
   type LinkInfo,
   type LinkStats,
   type NameCount,
 } from "@/lib/api";
+import { removeRecent } from "@/lib/recent";
 
 const chartConfig = {
   clicks: { label: "Clicks", color: "var(--chart-1)" },
@@ -111,43 +111,46 @@ function statusOf(link: LinkInfo): { label: string; active: boolean } {
   return { label: "Active", active: true };
 }
 
+type StatsData = { link: LinkInfo; stats: LinkStats };
+
 function StatsInner() {
   const params = useSearchParams();
   const router = useRouter();
-  const initialCode = params.get("c") ?? "";
+  const code = extractCode(params.get("c") ?? "");
 
-  const [query, setQuery] = useState(initialCode);
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<{ link: LinkInfo; stats: LinkStats } | null>(
-    null
-  );
+  const [query, setQuery] = useState(code);
+  const [attempt, setAttempt] = useState(0);
   const [adminToken, setAdminToken] = useState("");
 
-  const load = useCallback(
-    async (raw: string) => {
-      const code = extractCode(raw);
-      if (!code) return;
-      setLoading(true);
-      try {
-        setData(await fetchStats(code));
-      } catch (err) {
-        setData(null);
+  // Each result is tagged with the request it answers. That makes "loading"
+  // derived state, and a slow response to an older lookup is simply ignored.
+  const requestKey = code ? `${code}#${attempt}` : "";
+  const [result, setResult] = useState<{
+    key: string;
+    data: StatsData | null;
+  }>({ key: "", data: null });
+
+  useEffect(() => {
+    if (!code) return;
+    let stale = false;
+    fetchStats(code)
+      .then((data) => {
+        if (!stale) setResult({ key: requestKey, data });
+      })
+      .catch((err) => {
+        if (stale) return;
+        setResult({ key: requestKey, data: null });
         toast.error(
           err instanceof Error ? err.message : "Could not load stats"
         );
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
+      });
+    return () => {
+      stale = true;
+    };
+  }, [code, requestKey]);
 
-  useEffect(() => {
-    if (initialCode) {
-      setQuery(initialCode);
-      load(initialCode);
-    }
-  }, [initialCode, load]);
+  const loading = requestKey !== "" && result.key !== requestKey;
+  const data = result.key === requestKey ? result.data : null;
 
   async function onDelete() {
     if (!data) return;
@@ -155,7 +158,6 @@ function StatsInner() {
       await deleteLink(data.link.code, adminToken.trim());
       removeRecent(data.link.code);
       toast.success("Link deleted");
-      setData(null);
       setQuery("");
       router.replace("/stats");
     } catch (err) {
@@ -186,9 +188,14 @@ function StatsInner() {
           className="mt-4 flex max-w-xl gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            const code = extractCode(query);
-            router.replace(`/stats?c=${encodeURIComponent(code)}`);
-            load(query);
+            const next = extractCode(query);
+            if (!next) return;
+            setQuery(next);
+            if (next === code) {
+              setAttempt((n) => n + 1);
+            } else {
+              router.replace(`/stats?c=${encodeURIComponent(next)}`);
+            }
           }}
         >
           <Input
