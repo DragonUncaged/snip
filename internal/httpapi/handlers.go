@@ -95,22 +95,27 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.ExpiresInMinutes < 0 {
+		writeError(w, http.StatusBadRequest, "expires_in_minutes must be positive")
+		return
+	}
+	if req.ExpiresInMinutes > maxExpiryDays*24*60 {
+		writeError(w, http.StatusBadRequest, "expiry can be at most 365 days")
+		return
+	}
+	if req.MaxClicks < 0 {
+		writeError(w, http.StatusBadRequest, "max_clicks must be positive")
+		return
+	}
+	// Zero means "not set" for both limits.
 	var expiresAt *time.Time
 	if req.ExpiresInMinutes > 0 {
-		if req.ExpiresInMinutes > maxExpiryDays*24*60 {
-			writeError(w, http.StatusBadRequest, "expiry can be at most 365 days")
-			return
-		}
 		t := time.Now().Add(time.Duration(req.ExpiresInMinutes) * time.Minute)
 		expiresAt = &t
 	}
-
 	var maxClicks *int64
 	if req.MaxClicks > 0 {
 		maxClicks = &req.MaxClicks
-	} else if req.MaxClicks < 0 {
-		writeError(w, http.StatusBadRequest, "max_clicks must be positive")
-		return
 	}
 
 	link, err := s.st.CreateLink(r.Context(), target, alias, expiresAt, maxClicks)
@@ -202,19 +207,25 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		size = n
 	}
+	// The image is a pure function of code and size, so a revalidation can be
+	// answered without rendering it again.
+	etag := fmt.Sprintf(`"%s-%d"`, link.Code, size)
+	cacheable := func() {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
+	if r.Header.Get("If-None-Match") == etag {
+		cacheable()
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	png, err := qrcode.Encode(s.cfg.BaseURL+"/"+link.Code, qrcode.Medium, size)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not render QR code")
 		return
 	}
-	etag := fmt.Sprintf(`"%s-%d"`, link.Code, size)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
+	cacheable()
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Write(png)
 }
 

@@ -56,12 +56,11 @@ func Decode(code string) (uint64, error) {
 		}
 		n = n*62 + uint64(idx)
 	}
-	// Modular multiplication without overflow: keyspace fits in 42 bits but
-	// n*primeInverse can exceed 64 bits, so use 128-bit style split.
 	return mulmod(n, primeInverse, keyspace), nil
 }
 
-// mulmod computes (a*b) % m without overflowing uint64.
+// mulmod computes (a*b) % m without overflowing uint64: the keyspace fits in
+// 42 bits, so a plain a*b would not fit in 64.
 func mulmod(a, b, m uint64) uint64 {
 	var result uint64
 	a %= m
