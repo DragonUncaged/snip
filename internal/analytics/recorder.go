@@ -18,8 +18,13 @@ const (
 	flushBatch    = 512
 )
 
+// Sink persists a batch of clicks. *store.Store is the real implementation.
+type Sink interface {
+	InsertClicks(ctx context.Context, clicks []store.Click) error
+}
+
 type Recorder struct {
-	st      *store.Store
+	sink    Sink
 	events  chan store.Click
 	done    chan struct{}
 	onFlush func(codes []string)
@@ -29,9 +34,9 @@ type Recorder struct {
 // of every flushed batch — the server uses it to invalidate cached links so
 // click counters (and max_clicks/expiry enforcement) lag by at most one flush
 // interval instead of a full cache TTL.
-func New(st *store.Store, onFlush func(codes []string)) *Recorder {
+func New(sink Sink, onFlush func(codes []string)) *Recorder {
 	r := &Recorder{
-		st:      st,
+		sink:    sink,
 		events:  make(chan store.Click, bufferSize),
 		done:    make(chan struct{}),
 		onFlush: onFlush,
@@ -67,7 +72,7 @@ func (r *Recorder) run() {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := r.st.InsertClicks(ctx, batch)
+		err := r.sink.InsertClicks(ctx, batch)
 		cancel()
 		if err != nil {
 			slog.Error("flushing clicks failed", "count", len(batch), "err", err)

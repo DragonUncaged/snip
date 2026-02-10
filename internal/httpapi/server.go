@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,21 +17,34 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"snip/internal/analytics"
 	"snip/internal/cache"
 	"snip/internal/config"
 	"snip/internal/store"
 )
 
+// LinkStore is the persistence the HTTP layer needs. *store.Store is the real
+// implementation; tests substitute an in-memory one.
+type LinkStore interface {
+	CreateLink(ctx context.Context, target, alias string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error)
+	GetLinkByCode(ctx context.Context, code string) (*store.Link, error)
+	DeleteLink(ctx context.Context, code, adminToken string) error
+	LinkStats(ctx context.Context, linkID int64) (*store.Stats, error)
+}
+
+// ClickRecorder receives one event per redirect. It must not block.
+type ClickRecorder interface {
+	Record(store.Click)
+}
+
 type Server struct {
 	cfg      *config.Config
-	st       *store.Store
+	st       LinkStore
 	cache    *cache.Cache
-	recorder *analytics.Recorder
+	recorder ClickRecorder
 	web      fs.FS
 }
 
-func New(cfg *config.Config, st *store.Store, c *cache.Cache, rec *analytics.Recorder, web fs.FS) *Server {
+func New(cfg *config.Config, st LinkStore, c *cache.Cache, rec ClickRecorder, web fs.FS) *Server {
 	return &Server{cfg: cfg, st: st, cache: c, recorder: rec, web: web}
 }
 
