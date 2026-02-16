@@ -27,6 +27,7 @@ import (
 type LinkStore interface {
 	CreateLink(ctx context.Context, target, alias string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error)
 	GetLinkByCode(ctx context.Context, code string) (*store.Link, error)
+	UpdateLink(ctx context.Context, code, adminToken string, patch store.LinkPatch) (*store.Link, error)
 	DeleteLink(ctx context.Context, code, adminToken string) error
 	LinkStats(ctx context.Context, linkID int64) (*store.Stats, error)
 }
@@ -66,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/links/{code}", s.handleGetLink)
 		r.Get("/links/{code}/stats", s.handleStats)
 		r.Get("/links/{code}/qr", s.handleQR)
+		r.With(writeLimit.middleware).Patch("/links/{code}", s.handleUpdateLink)
 		r.With(writeLimit.middleware).Delete("/links/{code}", s.handleDeleteLink)
 	})
 

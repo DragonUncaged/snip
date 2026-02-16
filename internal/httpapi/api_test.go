@@ -65,6 +65,23 @@ func (m *memStore) GetLinkByCode(_ context.Context, code string) (*store.Link, e
 	return &l, nil
 }
 
+func (m *memStore) UpdateLink(_ context.Context, code, adminToken string, p store.LinkPatch) (*store.Link, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.links[code]
+	if !ok || l.AdminToken != adminToken {
+		return nil, store.ErrNotFound
+	}
+	if p.TargetURL != nil {
+		l.TargetURL = *p.TargetURL
+	}
+	if p.Disabled != nil {
+		l.Disabled = *p.Disabled
+	}
+	m.links[code] = l
+	return &l, nil
+}
+
 func (m *memStore) DeleteLink(_ context.Context, code, adminToken string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -331,6 +348,43 @@ func TestDeleteNeedsTheAdminToken(t *testing.T) {
 	wantStatus(t, e.do(http.MethodDelete, path, "", "X-Admin-Token", link.AdminToken), http.StatusNoContent)
 	wantStatus(t, e.do(http.MethodGet, path, ""), http.StatusNotFound)
 	wantStatus(t, e.do(http.MethodGet, "/"+link.Code, ""), http.StatusNotFound)
+}
+
+func TestUpdateLink(t *testing.T) {
+	e := newEnv(t)
+	link := e.create(t, `{"url":"https://example.com"}`)
+	path := "/api/links/" + link.Code
+	owner := []string{"X-Admin-Token", link.AdminToken}
+
+	wantStatus(t, e.do(http.MethodPatch, path, `{"disabled":true}`), http.StatusUnauthorized)
+	wantStatus(t, e.do(http.MethodPatch, path, `{"disabled":true}`, "X-Admin-Token", "wrong"), http.StatusNotFound)
+	wantStatus(t, e.do(http.MethodPatch, path, `{}`, owner...), http.StatusBadRequest)
+	wantStatus(t, e.do(http.MethodPatch, path, `{"url":"http://localhost/"}`, owner...), http.StatusBadRequest)
+
+	// Nothing above may have changed the link; this also warms the cache.
+	wantStatus(t, e.do(http.MethodGet, "/"+link.Code, ""), http.StatusFound)
+
+	w := e.do(http.MethodPatch, path, `{"disabled":true}`, owner...)
+	wantStatus(t, w, http.StatusOK)
+	if strings.Contains(w.Body.String(), link.AdminToken) {
+		t.Error("update response leaks the admin token")
+	}
+	got := decode[struct {
+		Disabled  bool   `json:"disabled"`
+		TargetURL string `json:"target_url"`
+	}](t, w)
+	if !got.Disabled || got.TargetURL != "https://example.com" {
+		t.Errorf("after disabling: %+v, want disabled with the destination untouched", got)
+	}
+	wantStatus(t, e.do(http.MethodGet, "/"+link.Code, ""), http.StatusGone)
+
+	w = e.do(http.MethodPatch, path, `{"disabled":false,"url":"example.org/new"}`, owner...)
+	wantStatus(t, w, http.StatusOK)
+	w = e.do(http.MethodGet, "/"+link.Code, "")
+	wantStatus(t, w, http.StatusFound)
+	if loc := w.Header().Get("Location"); loc != "https://example.org/new" {
+		t.Errorf("Location = %q, want the new destination", loc)
+	}
 }
 
 func TestQRCode(t *testing.T) {

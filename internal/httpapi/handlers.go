@@ -35,6 +35,10 @@ var (
 const (
 	maxURLLength  = 2048
 	maxExpiryDays = 365
+
+	// One message for a wrong token and a missing link, so the API cannot be
+	// used to probe which codes exist.
+	errNoSuchLink = "no such link (or wrong admin token)"
 )
 
 type createRequest struct {
@@ -42,6 +46,12 @@ type createRequest struct {
 	Alias            string `json:"alias"`
 	ExpiresInMinutes int64  `json:"expires_in_minutes"`
 	MaxClicks        int64  `json:"max_clicks"`
+}
+
+// updateRequest uses pointers to tell "leave unchanged" from a zero value.
+type updateRequest struct {
+	URL      *string `json:"url"`
+	Disabled *bool   `json:"disabled"`
 }
 
 type linkResponse struct {
@@ -229,17 +239,66 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 	w.Write(png)
 }
 
-func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
-	code := chi.URLParam(r, "code")
+// adminToken reads the owner credential handed out at creation, writing the
+// 401 itself when the header is missing.
+func adminToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	token := r.Header.Get("X-Admin-Token")
 	if token == "" {
 		writeError(w, http.StatusUnauthorized, "X-Admin-Token header is required")
+		return "", false
+	}
+	return token, true
+}
+
+// handleUpdateLink lets the owner switch a link off and on or point it at a
+// new destination without changing the short code.
+func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
+	code := chi.URLParam(r, "code")
+	token, ok := adminToken(w, r)
+	if !ok {
+		return
+	}
+	var req updateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.URL == nil && req.Disabled == nil {
+		writeError(w, http.StatusBadRequest, "nothing to update: send url and/or disabled")
+		return
+	}
+	patch := store.LinkPatch{Disabled: req.Disabled}
+	if req.URL != nil {
+		target, err := s.validateTarget(*req.URL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		patch.TargetURL = &target
+	}
+
+	link, err := s.st.UpdateLink(r.Context(), code, token, patch)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, errNoSuchLink)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not update link")
+		return
+	}
+	s.cache.Invalidate(code)
+	writeJSON(w, http.StatusOK, s.linkResponse(link, false))
+}
+
+func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
+	code := chi.URLParam(r, "code")
+	token, ok := adminToken(w, r)
+	if !ok {
 		return
 	}
 	err := s.st.DeleteLink(r.Context(), code, token)
 	if errors.Is(err, store.ErrNotFound) {
-		// Same response for wrong token and missing link: no oracle.
-		writeError(w, http.StatusNotFound, "no such link (or wrong admin token)")
+		writeError(w, http.StatusNotFound, errNoSuchLink)
 		return
 	}
 	if err != nil {
@@ -404,6 +463,6 @@ func (s *Server) serveNotFoundPage(w http.ResponseWriter) {
 func (s *Server) serveGonePage(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusGone)
-	fmt.Fprintf(w, errorPage, "Link expired", "410",
-		"This short link has expired or reached its click limit.")
+	fmt.Fprintf(w, errorPage, "Link unavailable", "410",
+		"This short link has expired, reached its click limit, or was switched off.")
 }

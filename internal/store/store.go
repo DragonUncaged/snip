@@ -181,6 +181,26 @@ func (s *Store) GetLinkByCode(ctx context.Context, code string) (*Link, error) {
 	return scanLink(row)
 }
 
+// LinkPatch holds the fields a link's owner may change. A nil field is left
+// as it is.
+type LinkPatch struct {
+	TargetURL *string
+	Disabled  *bool
+}
+
+// UpdateLink applies a patch if the admin token matches. As with DeleteLink,
+// a wrong token and a missing link both come back as ErrNotFound.
+func (s *Store) UpdateLink(ctx context.Context, code, adminToken string, p LinkPatch) (*Link, error) {
+	row := s.pool.QueryRow(ctx, `
+		update shortener.links
+		set target_url = coalesce($3, target_url),
+		    disabled   = coalesce($4, disabled)
+		where code = $1 and admin_token = $2
+		returning `+linkColumns,
+		code, adminToken, p.TargetURL, p.Disabled)
+	return scanLink(row)
+}
+
 // DeleteLink removes a link if the admin token matches. Click history goes
 // with it via ON DELETE CASCADE.
 func (s *Store) DeleteLink(ctx context.Context, code, adminToken string) error {
