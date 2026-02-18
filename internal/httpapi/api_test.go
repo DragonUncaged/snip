@@ -307,6 +307,30 @@ func TestRedirectForDeadLinks(t *testing.T) {
 	}
 }
 
+func TestBotsAndHeadRequestsAreNotCounted(t *testing.T) {
+	e := newEnv(t)
+	link := e.create(t, `{"url":"https://example.com"}`)
+
+	previewers := []string{
+		"WhatsApp/2.23.20.0 A",
+		"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+		"Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+		"curl/8.7.1",
+	}
+	for _, ua := range previewers {
+		wantStatus(t, e.do(http.MethodGet, "/"+link.Code, "", "User-Agent", ua), http.StatusFound)
+	}
+	wantStatus(t, e.do(http.MethodHead, "/"+link.Code, "", "User-Agent", chromeUA), http.StatusFound)
+	if n := len(e.rec.all()); n != 0 {
+		t.Fatalf("recorded %d clicks from previews and HEAD probes, want 0", n)
+	}
+
+	wantStatus(t, e.do(http.MethodGet, "/"+link.Code, "", "User-Agent", chromeUA), http.StatusFound)
+	if n := len(e.rec.all()); n != 1 {
+		t.Errorf("recorded %d clicks for one real visit, want 1", n)
+	}
+}
+
 func TestLinkMetadataAndStats(t *testing.T) {
 	e := newEnv(t)
 	link := e.create(t, `{"url":"https://example.com"}`)
@@ -480,6 +504,8 @@ func TestParseUserAgent(t *testing.T) {
 		{"Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", "Mobile", "Chrome"},
 		{"Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", "Tablet", "Safari"},
 		{"curl/8.7.1", "Bot", "Bot"},
+		{"WhatsApp/2.23.20.0 A", "Bot", "Bot"},
+		{"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "Bot", "Bot"},
 		{"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "Bot", "Bot"},
 	}
 	for _, c := range cases {

@@ -356,17 +356,22 @@ func (s *Server) handleRedirect(w http.ResponseWriter, r *http.Request, code str
 		return
 	}
 
+	// Crawlers, link-preview fetchers and HEAD probes get the redirect but are
+	// not counted: a chat app unfurling the link must not use up a click of a
+	// max_clicks link, or show up as a visitor.
 	device, browser := parseUserAgent(r.UserAgent())
-	s.recorder.Record(store.Click{
-		LinkID:   link.ID,
-		Code:     link.Code,
-		At:       time.Now().UTC(),
-		Referrer: refererHost(r.Referer()),
-		Device:   device,
-		Browser:  browser,
-		Country:  countryOf(r),
-		IPHash:   s.visitorHash(clientIP(r)),
-	})
+	if r.Method == http.MethodGet && device != deviceBot {
+		s.recorder.Record(store.Click{
+			LinkID:   link.ID,
+			Code:     link.Code,
+			At:       time.Now().UTC(),
+			Referrer: refererHost(r.Referer()),
+			Device:   device,
+			Browser:  browser,
+			Country:  countryOf(r),
+			IPHash:   s.visitorHash(clientIP(r)),
+		})
+	}
 
 	// 302 (not 301) so browsers keep coming back: cached permanent redirects
 	// would bypass analytics, expiry, and max-click checks entirely.
@@ -398,17 +403,28 @@ func countryOf(r *http.Request) string {
 	return ""
 }
 
+const deviceBot = "Bot"
+
+// botMarkers are lower-case user-agent fragments of clients that are not
+// people: crawlers, command-line tools, and the fetchers chat apps use to
+// build link previews (several of which don't call themselves bots).
+var botMarkers = []string{
+	"bot", "crawl", "spider", "slurp", "preview",
+	"facebookexternalhit", "whatsapp",
+	"curl", "wget", "python-requests", "go-http-client", "headlesschrome",
+}
+
 // parseUserAgent is intentionally tiny: analytics needs broad buckets, not a
 // full UA database.
 func parseUserAgent(ua string) (device, browser string) {
-	l := strings.ToLower(ua)
-	switch {
-	case ua == "":
+	if ua == "" {
 		return "Unknown", "Unknown"
-	case strings.Contains(l, "bot") || strings.Contains(l, "crawl") ||
-		strings.Contains(l, "spider") || strings.Contains(l, "curl") ||
-		strings.Contains(l, "wget"):
-		return "Bot", "Bot"
+	}
+	l := strings.ToLower(ua)
+	for _, marker := range botMarkers {
+		if strings.Contains(l, marker) {
+			return deviceBot, deviceBot
+		}
 	}
 	switch {
 	case strings.Contains(l, "ipad") || strings.Contains(l, "tablet"):
