@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(secureHeaders)
 	r.Use(middleware.Timeout(30 * time.Second))
 
 	// Writes are throttled hard (link creation is the abuse magnet); reads
@@ -73,6 +74,17 @@ func (s *Server) Handler() http.Handler {
 
 	r.NotFound(s.handleRootOrRedirect)
 	return r
+}
+
+// secureHeaders keeps other sites from framing the UI (the stats page can
+// disable and delete links, so it must not be clickjackable) and browsers
+// from guessing content types.
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleRootOrRedirect serves the embedded frontend when the path matches an

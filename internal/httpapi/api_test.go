@@ -470,6 +470,18 @@ func TestFrontendFilesWinOverShortCodes(t *testing.T) {
 	wantStatus(t, e.do(http.MethodPost, "/", ""), http.StatusMethodNotAllowed)
 }
 
+func TestSecurityHeadersOnEveryResponse(t *testing.T) {
+	e := newEnv(t)
+	link := e.create(t, `{"url":"https://example.com"}`)
+
+	for _, path := range []string{"/", "/stats", "/api/healthz", "/" + link.Code, "/missing"} {
+		h := e.do(http.MethodGet, path, "").Header()
+		if h.Get("X-Frame-Options") != "DENY" || h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s: headers %v", path, h)
+		}
+	}
+}
+
 func TestHealth(t *testing.T) {
 	w := newEnv(t).do(http.MethodGet, "/api/healthz", "")
 	wantStatus(t, w, http.StatusOK)
