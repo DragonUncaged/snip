@@ -59,6 +59,21 @@ export function fetchStats(
   return request(`/api/links/${encodeURIComponent(code)}/stats`);
 }
 
+export function updateLink(
+  code: string,
+  adminToken: string,
+  patch: { url?: string; disabled?: boolean }
+): Promise<LinkInfo> {
+  return request(`/api/links/${encodeURIComponent(code)}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": adminToken,
+    },
+    body: JSON.stringify(patch),
+  });
+}
+
 export function deleteLink(code: string, adminToken: string): Promise<void> {
   return request(`/api/links/${encodeURIComponent(code)}`, {
     method: "DELETE",

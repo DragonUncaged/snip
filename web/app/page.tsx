@@ -261,9 +261,9 @@ export default function Home() {
                     <CopyButton text={result.admin_token} />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Save this — it&apos;s the only way to delete the link
-                    later. It&apos;s also kept in this browser&apos;s local
-                    storage.
+                    Save this — it&apos;s the only way to edit, disable or
+                    delete the link later. It&apos;s also kept in this
+                    browser&apos;s local storage.
                   </p>
                 </div>
               )}

@@ -64,6 +64,12 @@ export function saveRecent(link: RecentLink) {
   write([link, ...rest].slice(0, MAX_RECENT));
 }
 
+export function updateRecent(code: string, changes: Partial<RecentLink>) {
+  const list = read();
+  if (!list.some((l) => l.code === code)) return;
+  write(list.map((l) => (l.code === code ? { ...l, ...changes } : l)));
+}
+
 export function removeRecent(code: string) {
   write(read().filter((l) => l.code !== code));
 }

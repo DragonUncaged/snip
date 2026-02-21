@@ -10,7 +10,6 @@ import {
   Users,
   CalendarPlus,
   Timer,
-  Trash2,
   ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,14 +34,14 @@ import {
 } from "@/components/ui/chart";
 
 import {
-  deleteLink,
   extractCode,
   fetchStats,
   type LinkInfo,
   type LinkStats,
   type NameCount,
 } from "@/lib/api";
-import { removeRecent } from "@/lib/recent";
+
+import { ManageLink } from "./manage-link";
 
 const chartConfig = {
   clicks: { label: "Clicks", color: "var(--chart-1)" },
@@ -120,7 +119,6 @@ function StatsInner() {
 
   const [query, setQuery] = useState(code);
   const [attempt, setAttempt] = useState(0);
-  const [adminToken, setAdminToken] = useState("");
 
   // Each result is tagged with the request it answers. That makes "loading"
   // derived state, and a slow response to an older lookup is simply ignored.
@@ -151,19 +149,6 @@ function StatsInner() {
 
   const loading = requestKey !== "" && result.key !== requestKey;
   const data = result.key === requestKey ? result.data : null;
-
-  async function onDelete() {
-    if (!data) return;
-    try {
-      await deleteLink(data.link.code, adminToken.trim());
-      removeRecent(data.link.code);
-      toast.success("Link deleted");
-      setQuery("");
-      router.replace("/stats");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Delete failed");
-    }
-  }
 
   const status = data ? statusOf(data.link) : null;
 
@@ -319,30 +304,17 @@ function StatsInner() {
             <Breakdown title="Browsers" rows={data.stats.browsers} />
           </div>
 
-          <Card className="border-destructive/40">
-            <CardHeader>
-              <CardTitle className="text-base">Delete this link</CardTitle>
-              <CardDescription>
-                Needs the admin token you got when the link was created.
-                Deletion is permanent and removes all analytics.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex max-w-xl gap-2">
-              <Input
-                placeholder="Admin token"
-                value={adminToken}
-                onChange={(e) => setAdminToken(e.target.value)}
-              />
-              <Button
-                variant="destructive"
-                disabled={!adminToken.trim()}
-                onClick={onDelete}
-              >
-                <Trash2 />
-                Delete
-              </Button>
-            </CardContent>
-          </Card>
+          <ManageLink
+            key={data.link.code}
+            link={data.link}
+            onChange={(link) =>
+              setResult({ key: requestKey, data: { ...data, link } })
+            }
+            onDeleted={() => {
+              setQuery("");
+              router.replace("/stats");
+            }}
+          />
         </div>
       )}
     </div>
