@@ -7,6 +7,7 @@ import {
   Copy,
   Check,
   BarChart3,
+  Download,
   QrCode,
   ExternalLink,
   KeyRound,
@@ -248,6 +249,19 @@ export default function Home() {
                   height={120}
                   className="rounded-md border bg-white p-1"
                 />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  render={
+                    <a
+                      href={`${result.qr_url}?size=1024`}
+                      download={`snip-${result.code}.png`}
+                    />
+                  }
+                >
+                  <Download />
+                  PNG
+                </Button>
               </div>
               {result.admin_token && (
                 <div className="flex-1 min-w-60 space-y-2">
