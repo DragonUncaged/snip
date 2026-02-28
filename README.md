@@ -28,13 +28,18 @@ redirects, and the embedded web UI.
   provides it), unique visitors via daily-rotating salted IP hashes (raw IPs
   never touch the database). Events are batched off the hot path: a buffered
   channel + one worker flushing with `COPY` and a single aggregated
-  `UPDATE ... FROM unnest(...)` per batch.
+  `UPDATE ... FROM unnest(...)` per batch. Crawlers, link-preview fetchers
+  (Slack, WhatsApp, …) and `HEAD` probes are redirected but not counted, so
+  sharing a link in a chat doesn't use up its clicks.
 - **Rate limiting** — per-IP token buckets; strict on link creation
   (10/min), generous on redirects (50/s).
 - **QR codes** — `GET /api/links/{code}/qr?size=512`, served with ETags and a
-  day of cache.
+  day of cache; downloadable as a PNG from the UI.
 - **Expiring URLs** — by timestamp and/or max click count; expired links
   serve `410 Gone`.
+- **Link management** — the admin token returned at creation lets the owner
+  switch a link off and on, point it at a new destination (same short code,
+  same analytics), or delete it. No accounts.
 - **Read caching** — in-process LRU with 60s TTL, singleflight collapse of
   concurrent misses, and negative caching so unknown codes can't hammer
   Postgres.
@@ -85,10 +90,23 @@ For frontend iteration, run both dev servers (`make dev-api`, `make dev-web`)
 | GET    | `/api/links/{code}`     | Link metadata                                     |
 | GET    | `/api/links/{code}/stats` | Totals, 30-day series, breakdowns               |
 | GET    | `/api/links/{code}/qr`  | PNG, `?size=64..2048`                             |
-| DELETE | `/api/links/{code}`     | Requires `X-Admin-Token` from creation            |
+| PATCH  | `/api/links/{code}`     | `{url?, disabled?}`, requires `X-Admin-Token`     |
+| DELETE | `/api/links/{code}`     | Requires `X-Admin-Token`                          |
 
-Creation returns an `admin_token` once; it's the only credential for deleting
-the link (no accounts).
+Creation returns an `admin_token` once; it's the only credential for editing,
+disabling or deleting the link (no accounts). A wrong token and an unknown
+code get the same `404`, so the API can't be used to probe which codes exist.
+
+## Tests
+
+```bash
+make test                      # Go: handlers, cache, recorder, config, base62
+cd web && pnpm lint            # frontend lint
+```
+
+The HTTP layer is tested against an in-memory store, so the suite needs no
+database. CI (`.github/workflows/ci.yml`) runs `go vet`, the Go tests with the
+race detector, and the frontend lint and build on every push.
 
 ## Deploy
 
@@ -149,7 +167,8 @@ would be all maintenance, no leverage.
 
 ```
 cmd/server/          entrypoint
-internal/base62/     bijective ID <-> code mapping (tested)
+internal/base62/     bijective ID <-> code mapping
+internal/config/     environment + .env loading
 internal/store/      Postgres access (pgx), embedded migrations
 internal/cache/      LRU + TTL + singleflight + negative caching
 internal/analytics/  buffered batch click recorder
@@ -157,4 +176,5 @@ internal/httpapi/    router, handlers, rate limiting, UA parsing
 internal/webui/      go:embed of the built frontend
 migrations/          idempotent SQL schema (schema "shortener")
 web/                 Next.js + shadcn/ui (static export)
+.github/workflows/   CI
 ```
