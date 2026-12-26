@@ -319,7 +319,10 @@ function StatsInner() {
             }
             onDeleted={() => {
               setQuery("");
-              router.replace("/stats");
+              // In the static export router.replace() ignores a change that
+              // only drops the query. Next keeps useSearchParams in step with
+              // the history API, so this clears the page.
+              window.history.replaceState(null, "", "/stats");
             }}
           />
         </div>

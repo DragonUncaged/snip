@@ -5,6 +5,7 @@
 // back to admin tokens. Pages only ever talk to this file, never to Clerk.
 
 import { createContext, useContext, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { ClerkProvider, UserButton, useAuth, useClerk } from "@clerk/react";
 import { LogIn } from "lucide-react";
 
@@ -47,9 +48,17 @@ const appearance = {
 };
 
 export function AccountProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   if (!publishableKey) return children;
   return (
-    <ClerkProvider publishableKey={publishableKey} appearance={appearance}>
+    <ClerkProvider
+      publishableKey={publishableKey}
+      appearance={appearance}
+      // Without these Clerk reloads the page after sign-in, which would throw
+      // away a half-filled form.
+      routerPush={(to) => router.push(to)}
+      routerReplace={(to) => router.replace(to)}
+    >
       <ClerkAccount>{children}</ClerkAccount>
     </ClerkProvider>
   );
