@@ -78,24 +78,34 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 
 func (s *Store) Close() { s.pool.Close() }
 
-// Migrate applies embedded migrations in filename order. Every statement is
-// written to be idempotent, so re-running at each boot is safe.
+// migrationLock is an arbitrary key for the advisory lock Migrate takes.
+const migrationLock = 7_364_501
+
+// Migrate applies embedded migrations in filename order, all or nothing. Every
+// statement is written to be idempotent, so re-running at each boot is safe.
+// The lock makes instances that start together take turns; without it their
+// schema changes can deadlock and take one of them down.
 func (s *Store) Migrate(ctx context.Context) error {
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
 		return err
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		sql, err := fs.ReadFile(migrations.FS, name)
-		if err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, migrationLock); err != nil {
 			return err
 		}
-		if _, err := s.pool.Exec(ctx, string(sql)); err != nil {
-			return fmt.Errorf("migration %s: %w", name, err)
+		for _, name := range names {
+			sql, err := fs.ReadFile(migrations.FS, name)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, string(sql)); err != nil {
+				return fmt.Errorf("migration %s: %w", name, err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // EnsurePartitions creates the click partitions for this month and next.
