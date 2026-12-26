@@ -1,10 +1,11 @@
 // Snip: a URL shortener. One binary serves the JSON API, the short-link
-// redirects, and the embedded web UI, backed by Supabase Postgres.
+// redirects, and the embedded web UI, backed by Postgres.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"snip/internal/analytics"
+	"snip/internal/auth"
 	"snip/internal/cache"
 	"snip/internal/config"
 	"snip/internal/httpapi"
@@ -70,9 +72,22 @@ func run() error {
 		}
 	})
 
+	// Left as a nil interface when accounts are off.
+	var users httpapi.Authenticator
+	if cfg.ClerkPublishableKey != "" {
+		// The verifier outlives requests, so it gets the process context.
+		clerk, err := auth.NewClerk(context.Background(), cfg.ClerkPublishableKey, cfg.BaseURL)
+		if err != nil {
+			return fmt.Errorf("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: %w", err)
+		}
+		users = clerk
+	} else {
+		slog.Warn("accounts are off: anyone can create links (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is not set)")
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.New(cfg, st, linkCache, recorder, webui.FS()).Handler(),
+		Handler:           httpapi.New(cfg, st, linkCache, recorder, webui.FS(), users).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

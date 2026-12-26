@@ -9,12 +9,14 @@ import {
   BarChart3,
   Download,
   QrCode,
-  ExternalLink,
   KeyRound,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { AccountButton, useAccount } from "@/components/account";
+import { LinkRow } from "@/components/link-row";
+import { MyLinks } from "@/components/my-links";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -72,26 +74,41 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LinkInfo | null>(null);
   const recent = useRecentLinks();
+  const { status, getToken, signIn } = useAccount();
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!url.trim() || busy) return;
+    if (status === "loading") {
+      toast.error("Sign-in hasn't loaded yet. Try again in a moment, or reload the page.");
+      return;
+    }
+    if (status === "signed-out") {
+      // Opens over the page, so the form is still filled in afterwards.
+      signIn();
+      return;
+    }
     setBusy(true);
     try {
-      const link = await createLink({
-        url,
-        alias: alias.trim() || undefined,
-        expires_in_minutes: expiry || undefined,
-        max_clicks: maxClicks ? Number(maxClicks) : undefined,
-      });
+      const link = await createLink(
+        {
+          url,
+          alias: alias.trim() || undefined,
+          expires_in_minutes: expiry || undefined,
+          max_clicks: maxClicks ? Number(maxClicks) : undefined,
+        },
+        { session: await getToken() }
+      );
       setResult(link);
-      saveRecent({
-        code: link.code,
-        short_url: link.short_url,
-        target_url: link.target_url,
-        admin_token: link.admin_token,
-        created_at: link.created_at,
-      });
+      if (!link.owned) {
+        saveRecent({
+          code: link.code,
+          short_url: link.short_url,
+          target_url: link.target_url,
+          admin_token: link.admin_token,
+          created_at: link.created_at,
+        });
+      }
       setUrl("");
       setAlias("");
       setMaxClicks("");
@@ -110,10 +127,13 @@ export default function Home() {
           <Scissors className="size-5" />
           Snip
         </div>
-        <Button variant="ghost" size="sm" render={<Link href="/stats" />}>
-          <BarChart3 />
-          Stats
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" render={<Link href="/stats" />}>
+            <BarChart3 />
+            Stats
+          </Button>
+          <AccountButton />
+        </div>
       </header>
 
       <section className="pt-12 pb-10 text-center">
@@ -122,7 +142,7 @@ export default function Home() {
         </h1>
         <p className="text-muted-foreground mt-4 text-lg">
           Shorten URLs, brand them, set expiry — then watch every click land.
-          QR code included, no account needed.
+          QR code included{status === "off" && ", no account needed"}.
         </p>
       </section>
 
@@ -263,7 +283,7 @@ export default function Home() {
                   PNG
                 </Button>
               </div>
-              {result.admin_token && (
+              {result.admin_token && !result.owned && (
                 <div className="flex-1 min-w-60 space-y-2">
                   <div className="text-sm text-muted-foreground flex items-center gap-1.5">
                     <KeyRound className="size-4" /> Admin token
@@ -286,6 +306,8 @@ export default function Home() {
         </Card>
       )}
 
+      <MyLinks latest={result?.code} />
+
       {recent.length > 0 && (
         <Card className="mt-6">
           <CardHeader>
@@ -297,41 +319,7 @@ export default function Home() {
           </CardHeader>
           <CardContent className="space-y-1">
             {recent.map((l) => (
-              <div
-                key={l.code}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50"
-              >
-                <div className="flex-1 min-w-0">
-                  <a
-                    href={l.short_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono text-sm text-primary hover:underline underline-offset-4"
-                  >
-                    /{l.code}
-                  </a>
-                  <div className="text-xs text-muted-foreground truncate">
-                    {l.target_url}
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  render={<Link href={`/stats?c=${l.code}`} />}
-                  aria-label="Stats"
-                >
-                  <BarChart3 />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Open"
-                  render={
-                    <a href={l.short_url} target="_blank" rel="noreferrer" />
-                  }
-                >
-                  <ExternalLink />
-                </Button>
+              <LinkRow key={l.code} link={l}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -340,7 +328,7 @@ export default function Home() {
                 >
                   <Trash2 />
                 </Button>
-              </div>
+              </LinkRow>
             ))}
           </CardContent>
         </Card>

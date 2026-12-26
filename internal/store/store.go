@@ -1,5 +1,5 @@
-// Package store is the single place that talks to Postgres (Supabase). All
-// tables live in the dedicated "shortener" schema of the shared database.
+// Package store is the single place that talks to Postgres. All tables live in
+// the dedicated "shortener" schema.
 package store
 
 import (
@@ -37,6 +37,16 @@ type Link struct {
 	MaxClicks  *int64     `json:"max_clicks,omitempty"`
 	ClickCount int64      `json:"click_count"`
 	Disabled   bool       `json:"disabled"`
+	// OwnerID is the Clerk user the link belongs to, empty for links made
+	// without an account.
+	OwnerID string `json:"-"`
+}
+
+// Credential is what a caller offers to prove a link is theirs. Either field
+// is enough, and an empty one never matches.
+type Credential struct {
+	AdminToken string
+	UserID     string
 }
 
 type Click struct {
@@ -60,10 +70,11 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The Supabase session pooler has a modest connection budget shared with
-	// other projects on this database — stay small.
+	// Small hosted databases have a modest connection budget — stay small. No
+	// connection is held open when idle, so a serverless Postgres like Neon
+	// can scale to zero.
 	cfg.MaxConns = 6
-	cfg.MinConns = 1
+	cfg.MinConns = 0
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -115,12 +126,12 @@ func (s *Store) EnsurePartitions(ctx context.Context) error {
 }
 
 const linkColumns = `id, code, is_custom, target_url, admin_token, created_at,
-	expires_at, max_clicks, click_count, disabled`
+	expires_at, max_clicks, click_count, disabled, coalesce(owner_id, '')`
 
 func scanLink(row pgx.Row) (*Link, error) {
 	var l Link
 	err := row.Scan(&l.ID, &l.Code, &l.IsCustom, &l.TargetURL, &l.AdminToken,
-		&l.CreatedAt, &l.ExpiresAt, &l.MaxClicks, &l.ClickCount, &l.Disabled)
+		&l.CreatedAt, &l.ExpiresAt, &l.MaxClicks, &l.ClickCount, &l.Disabled, &l.OwnerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -134,8 +145,8 @@ func scanLink(row pgx.Row) (*Link, error) {
 // the row is inserted first and its identity ID is turned into a base62 code.
 // A generated code can collide with a previously chosen custom alias; since
 // the code is a pure function of the ID, the retry simply inserts again to
-// draw a fresh ID.
-func (s *Store) CreateLink(ctx context.Context, target, alias string, expiresAt *time.Time, maxClicks *int64) (*Link, error) {
+// draw a fresh ID. ownerID is empty for links made without an account.
+func (s *Store) CreateLink(ctx context.Context, target, alias, ownerID string, expiresAt *time.Time, maxClicks *int64) (*Link, error) {
 	token, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -143,10 +154,10 @@ func (s *Store) CreateLink(ctx context.Context, target, alias string, expiresAt 
 
 	if alias != "" {
 		row := s.pool.QueryRow(ctx, `
-			insert into shortener.links (code, is_custom, target_url, admin_token, expires_at, max_clicks)
-			values ($1, true, $2, $3, $4, $5)
+			insert into shortener.links (code, is_custom, target_url, admin_token, expires_at, max_clicks, owner_id)
+			values ($1, true, $2, $3, $4, $5, $6)
 			returning `+linkColumns,
-			alias, target, token, expiresAt, maxClicks)
+			alias, target, token, expiresAt, maxClicks, nullable(ownerID))
 		l, err := scanLink(row)
 		if isUniqueViolation(err) {
 			return nil, ErrAliasTaken
@@ -161,10 +172,10 @@ func (s *Store) CreateLink(ctx context.Context, target, alias string, expiresAt 
 			// the real code is derived from the assigned ID.
 			var id int64
 			if err := tx.QueryRow(ctx, `
-				insert into shortener.links (code, is_custom, target_url, admin_token, expires_at, max_clicks)
-				values ('pending:' || gen_random_uuid(), false, $1, $2, $3, $4)
+				insert into shortener.links (code, is_custom, target_url, admin_token, expires_at, max_clicks, owner_id)
+				values ('pending:' || gen_random_uuid(), false, $1, $2, $3, $4, $5)
 				returning id`,
-				target, token, expiresAt, maxClicks).Scan(&id); err != nil {
+				target, token, expiresAt, maxClicks, nullable(ownerID)).Scan(&id); err != nil {
 				return err
 			}
 			row := tx.QueryRow(ctx, `
@@ -191,6 +202,28 @@ func (s *Store) GetLinkByCode(ctx context.Context, code string) (*Link, error) {
 	return scanLink(row)
 }
 
+// maxOwnedLinks caps one ListLinks call.
+const maxOwnedLinks = 100
+
+// ListLinks returns a user's most recent links, newest first.
+func (s *Store) ListLinks(ctx context.Context, ownerID string) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, `
+		select `+linkColumns+` from shortener.links
+		where owner_id = $1 order by created_at desc limit $2`,
+		ownerID, maxOwnedLinks)
+	if err != nil {
+		return nil, err
+	}
+	return collectRows[Link](rows, func(r pgx.Rows, v *Link) error {
+		l, err := scanLink(r)
+		if err != nil {
+			return err
+		}
+		*v = *l
+		return nil
+	})
+}
+
 // LinkPatch holds the fields a link's owner may change. A nil field is left
 // as it is.
 type LinkPatch struct {
@@ -198,25 +231,26 @@ type LinkPatch struct {
 	Disabled  *bool
 }
 
-// UpdateLink applies a patch if the admin token matches. As with DeleteLink,
-// a wrong token and a missing link both come back as ErrNotFound.
-func (s *Store) UpdateLink(ctx context.Context, code, adminToken string, p LinkPatch) (*Link, error) {
+// UpdateLink applies a patch if the credential matches. As with DeleteLink, a
+// wrong credential and a missing link both come back as ErrNotFound.
+func (s *Store) UpdateLink(ctx context.Context, code string, cred Credential, p LinkPatch) (*Link, error) {
 	row := s.pool.QueryRow(ctx, `
 		update shortener.links
-		set target_url = coalesce($3, target_url),
-		    disabled   = coalesce($4, disabled)
-		where code = $1 and admin_token = $2
+		set target_url = coalesce($4, target_url),
+		    disabled   = coalesce($5, disabled)
+		where code = $1 and (admin_token = $2 or owner_id = $3)
 		returning `+linkColumns,
-		code, adminToken, p.TargetURL, p.Disabled)
+		code, nullable(cred.AdminToken), nullable(cred.UserID), p.TargetURL, p.Disabled)
 	return scanLink(row)
 }
 
-// DeleteLink removes a link if the admin token matches. Click history goes
-// with it via ON DELETE CASCADE.
-func (s *Store) DeleteLink(ctx context.Context, code, adminToken string) error {
+// DeleteLink removes a link if the credential matches. Click history goes with
+// it via ON DELETE CASCADE.
+func (s *Store) DeleteLink(ctx context.Context, code string, cred Credential) error {
 	tag, err := s.pool.Exec(ctx,
-		`delete from shortener.links where code = $1 and admin_token = $2`,
-		code, adminToken)
+		`delete from shortener.links
+		 where code = $1 and (admin_token = $2 or owner_id = $3)`,
+		code, nullable(cred.AdminToken), nullable(cred.UserID))
 	if err != nil {
 		return err
 	}

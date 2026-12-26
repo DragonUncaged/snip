@@ -14,6 +14,8 @@ export type LinkInfo = {
   qr_url: string;
   stats_url: string;
   admin_token?: string;
+  /** True when the link belongs to the signed-in user. */
+  owned: boolean;
 };
 
 export type NameCount = { name: string; count: number };
@@ -45,39 +47,57 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function createLink(req: CreateLinkRequest): Promise<LinkInfo> {
+// How a caller proves who they are: a signed-in session, a link's admin token,
+// or neither for public reads.
+export type Credentials = { session?: string | null; adminToken?: string };
+
+function authHeaders({ session, adminToken }: Credentials) {
+  const headers: Record<string, string> = {};
+  if (session) headers["Authorization"] = `Bearer ${session}`;
+  if (adminToken) headers["X-Admin-Token"] = adminToken;
+  return headers;
+}
+
+export function createLink(
+  req: CreateLinkRequest,
+  auth: Credentials
+): Promise<LinkInfo> {
   return request("/api/links", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders(auth) },
     body: JSON.stringify(req),
   });
 }
 
+export function listLinks(auth: Credentials): Promise<{ links: LinkInfo[] }> {
+  return request("/api/links", { headers: authHeaders(auth) });
+}
+
 export function fetchStats(
-  code: string
+  code: string,
+  auth: Credentials
 ): Promise<{ link: LinkInfo; stats: LinkStats }> {
-  return request(`/api/links/${encodeURIComponent(code)}/stats`);
+  return request(`/api/links/${encodeURIComponent(code)}/stats`, {
+    headers: authHeaders(auth),
+  });
 }
 
 export function updateLink(
   code: string,
-  adminToken: string,
+  auth: Credentials,
   patch: { url?: string; disabled?: boolean }
 ): Promise<LinkInfo> {
   return request(`/api/links/${encodeURIComponent(code)}`, {
     method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Admin-Token": adminToken,
-    },
+    headers: { "Content-Type": "application/json", ...authHeaders(auth) },
     body: JSON.stringify(patch),
   });
 }
 
-export function deleteLink(code: string, adminToken: string): Promise<void> {
+export function deleteLink(code: string, auth: Credentials): Promise<void> {
   return request(`/api/links/${encodeURIComponent(code)}`, {
     method: "DELETE",
-    headers: { "X-Admin-Token": adminToken },
+    headers: authHeaders(auth),
   });
 }
 

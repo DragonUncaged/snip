@@ -36,9 +36,9 @@ const (
 	maxURLLength  = 2048
 	maxExpiryDays = 365
 
-	// One message for a wrong token and a missing link, so the API cannot be
+	// One message for a wrong credential and a missing link, so the API cannot be
 	// used to probe which codes exist.
-	errNoSuchLink = "no such link (or wrong admin token)"
+	errNoSuchLink = "no such link (or it is not yours)"
 )
 
 type createRequest struct {
@@ -60,6 +60,8 @@ type linkResponse struct {
 	QRURL      string `json:"qr_url"`
 	StatsURL   string `json:"stats_url"`
 	AdminToken string `json:"admin_token,omitempty"`
+	// Owned tells a signed-in user that the link is theirs to manage.
+	Owned bool `json:"owned"`
 }
 
 func (s *Server) linkResponse(l *store.Link, includeToken bool) linkResponse {
@@ -80,6 +82,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
+	owner := s.userID(r)
+	if s.auth != nil && owner == "" {
+		writeError(w, http.StatusUnauthorized, "sign in to create links")
+		return
+	}
+
 	var req createRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -128,7 +136,7 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 		maxClicks = &req.MaxClicks
 	}
 
-	link, err := s.st.CreateLink(r.Context(), target, alias, expiresAt, maxClicks)
+	link, err := s.st.CreateLink(r.Context(), target, alias, owner, expiresAt, maxClicks)
 	if errors.Is(err, store.ErrAliasTaken) {
 		writeError(w, http.StatusConflict, "that alias is already taken")
 		return
@@ -140,7 +148,29 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	// A just-created code may sit in the cache as a negative entry from a
 	// lookup made moments ago — drop it so the link works immediately.
 	s.cache.Invalidate(link.Code)
-	writeJSON(w, http.StatusCreated, s.linkResponse(link, true))
+	resp := s.linkResponse(link, true)
+	resp.Owned = owner != ""
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+// handleListLinks returns the signed-in user's own links, newest first.
+func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
+	owner := s.userID(r)
+	if owner == "" {
+		writeError(w, http.StatusUnauthorized, "sign in to see your links")
+		return
+	}
+	links, err := s.st.ListLinks(r.Context(), owner)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load links")
+		return
+	}
+	resp := make([]linkResponse, len(links))
+	for i := range links {
+		resp[i] = s.linkResponse(&links[i], false)
+		resp[i].Owned = true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"links": resp})
 }
 
 // validateTarget accepts only public http(s) URLs and refuses self-referential
@@ -197,8 +227,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load stats")
 		return
 	}
+	resp := s.linkResponse(link, false)
+	resp.Owned = link.OwnerID != "" && link.OwnerID == s.userID(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"link":  s.linkResponse(link, false),
+		"link":  resp,
 		"stats": stats,
 	})
 }
@@ -239,22 +271,26 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 	w.Write(png)
 }
 
-// adminToken reads the owner credential handed out at creation, writing the
-// 401 itself when the header is missing.
-func adminToken(w http.ResponseWriter, r *http.Request) (string, bool) {
-	token := r.Header.Get("X-Admin-Token")
-	if token == "" {
-		writeError(w, http.StatusUnauthorized, "X-Admin-Token header is required")
-		return "", false
+// credential collects what the caller can prove ownership with: the admin
+// token handed out at creation, a signed-in session, or both. It writes the
+// 401 itself when there is neither.
+func (s *Server) credential(w http.ResponseWriter, r *http.Request) (store.Credential, bool) {
+	cred := store.Credential{
+		AdminToken: r.Header.Get("X-Admin-Token"),
+		UserID:     s.userID(r),
 	}
-	return token, true
+	if cred == (store.Credential{}) {
+		writeError(w, http.StatusUnauthorized, "sign in as the owner or send an X-Admin-Token header")
+		return cred, false
+	}
+	return cred, true
 }
 
 // handleUpdateLink lets the owner switch a link off and on or point it at a
 // new destination without changing the short code.
 func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 	code := chi.URLParam(r, "code")
-	token, ok := adminToken(w, r)
+	cred, ok := s.credential(w, r)
 	if !ok {
 		return
 	}
@@ -277,7 +313,7 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		patch.TargetURL = &target
 	}
 
-	link, err := s.st.UpdateLink(r.Context(), code, token, patch)
+	link, err := s.st.UpdateLink(r.Context(), code, cred, patch)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, errNoSuchLink)
 		return
@@ -287,16 +323,18 @@ func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cache.Invalidate(code)
-	writeJSON(w, http.StatusOK, s.linkResponse(link, false))
+	resp := s.linkResponse(link, false)
+	resp.Owned = link.OwnerID != "" && link.OwnerID == cred.UserID
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
 	code := chi.URLParam(r, "code")
-	token, ok := adminToken(w, r)
+	cred, ok := s.credential(w, r)
 	if !ok {
 		return
 	}
-	err := s.st.DeleteLink(r.Context(), code, token)
+	err := s.st.DeleteLink(r.Context(), code, cred)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, errNoSuchLink)
 		return

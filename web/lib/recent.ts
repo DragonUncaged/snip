@@ -1,5 +1,6 @@
-// Recently created links, kept client-side only (localStorage) so people can
-// find their admin tokens and stats again. Nothing is tied to an account.
+// Links created in this browser without an account, kept client-side only
+// (localStorage) so people can find their admin tokens and stats again. Links
+// of signed-in users live on the server instead; see components/my-links.tsx.
 
 import { useSyncExternalStore } from "react";
 

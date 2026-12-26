@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
 
+import { AccountButton, useAccount } from "@/components/account";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -116,6 +117,7 @@ function StatsInner() {
   const params = useSearchParams();
   const router = useRouter();
   const code = extractCode(params.get("c") ?? "");
+  const { getToken } = useAccount();
 
   const [query, setQuery] = useState(code);
   const [attempt, setAttempt] = useState(0);
@@ -128,10 +130,14 @@ function StatsInner() {
     data: StatsData | null;
   }>({ key: "", data: null });
 
+  // Stats are public, so this does not wait for sign-in. getToken changes once
+  // the account is known, and the repeat request then learns whether the link
+  // is the user's own; the key is the same, so nothing flickers.
   useEffect(() => {
     if (!code) return;
     let stale = false;
-    fetchStats(code)
+    getToken()
+      .then((session) => fetchStats(code, { session }))
       .then((data) => {
         if (!stale) setResult({ key: requestKey, data });
       })
@@ -145,7 +151,7 @@ function StatsInner() {
     return () => {
       stale = true;
     };
-  }, [code, requestKey]);
+  }, [code, requestKey, getToken]);
 
   const loading = requestKey !== "" && result.key !== requestKey;
   const data = result.key === requestKey ? result.data : null;
@@ -162,6 +168,7 @@ function StatsInner() {
           <Scissors className="size-5" />
           Snip
         </Link>
+        <AccountButton />
       </header>
 
       <section className="pt-6 pb-8">

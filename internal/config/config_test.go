@@ -10,7 +10,8 @@ import (
 func isolate(t *testing.T) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	for _, k := range []string{"PORT", "DATABASE_URL", "BASE_URL", "HASH_SECRET"} {
+	for _, k := range []string{"PORT", "DATABASE_URL", "BASE_URL", "HASH_SECRET",
+		"RENDER_EXTERNAL_URL", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"} {
 		t.Setenv(k, "")
 	}
 }
@@ -51,6 +52,28 @@ func TestLoadTrimsTrailingSlashFromBaseURL(t *testing.T) {
 	}
 	if cfg.Port != "9000" || cfg.BaseURL != "https://snip.example.com" || cfg.HashSecret != "fixed" {
 		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+func TestBaseURLFallsBackToRender(t *testing.T) {
+	isolate(t)
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("RENDER_EXTERNAL_URL", "https://snip-x1y2.onrender.com")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BaseURL != "https://snip-x1y2.onrender.com" {
+		t.Errorf("base URL %q, want the address Render reports", cfg.BaseURL)
+	}
+
+	t.Setenv("BASE_URL", "https://go.example.com")
+	if cfg, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BaseURL != "https://go.example.com" {
+		t.Errorf("base URL %q, BASE_URL should win", cfg.BaseURL)
 	}
 }
 

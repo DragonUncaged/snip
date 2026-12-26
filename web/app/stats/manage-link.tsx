@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link2, Power, PowerOff, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAccount } from "@/components/account";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,11 +17,17 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-import { deleteLink, updateLink, type LinkInfo } from "@/lib/api";
+import {
+  deleteLink,
+  updateLink,
+  type Credentials,
+  type LinkInfo,
+} from "@/lib/api";
 import { removeRecent, updateRecent, useRecentLinks } from "@/lib/recent";
 
-// Owner actions for one link. Everything here needs the admin token, which is
-// filled in automatically when this browser is the one that created the link.
+// Owner actions for one link. A signed-in owner needs nothing else; anyone else
+// needs the admin token, which is filled in automatically when this browser is
+// the one that created the link.
 export function ManageLink({
   link,
   onChange,
@@ -34,6 +41,10 @@ export function ManageLink({
     useRecentLinks().find((l) => l.code === link.code)?.admin_token ?? "";
   const [typed, setTyped] = useState<string | null>(null);
   const token = (typed ?? saved).trim();
+  const { getToken } = useAccount();
+  const canManage = link.owned || token !== "";
+  const credentials = async (): Promise<Credentials> =>
+    link.owned ? { session: await getToken() } : { adminToken: token };
 
   const [destination, setDestination] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,7 +62,7 @@ export function ManageLink({
 
   const toggle = () =>
     run(async () => {
-      const updated = await updateLink(link.code, token, {
+      const updated = await updateLink(link.code, await credentials(), {
         disabled: !link.disabled,
       });
       onChange(updated);
@@ -60,7 +71,9 @@ export function ManageLink({
 
   const retarget = () =>
     run(async () => {
-      const updated = await updateLink(link.code, token, { url: destination });
+      const updated = await updateLink(link.code, await credentials(), {
+        url: destination,
+      });
       onChange(updated);
       updateRecent(link.code, { target_url: updated.target_url });
       setDestination("");
@@ -69,7 +82,7 @@ export function ManageLink({
 
   const remove = () =>
     run(async () => {
-      await deleteLink(link.code, token);
+      await deleteLink(link.code, await credentials());
       removeRecent(link.code);
       toast.success("Link deleted");
       onDeleted();
@@ -80,23 +93,29 @@ export function ManageLink({
       <CardHeader>
         <CardTitle className="text-base">Manage this link</CardTitle>
         <CardDescription>
-          Needs the admin token you got when the link was created.
-          {saved && " This browser created the link, so it is filled in."}
+          {link.owned
+            ? "This link belongs to your account."
+            : "Needs the admin token you got when the link was created."}
+          {!link.owned &&
+            saved &&
+            " This browser created the link, so it is filled in."}
         </CardDescription>
       </CardHeader>
       <CardContent className="max-w-xl space-y-4">
-        <div className="grid gap-2">
-          <Label htmlFor="admin-token">Admin token</Label>
-          <Input
-            id="admin-token"
-            className="font-mono"
-            placeholder="Admin token"
-            autoComplete="off"
-            spellCheck={false}
-            value={typed ?? saved}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </div>
+        {!link.owned && (
+          <div className="grid gap-2">
+            <Label htmlFor="admin-token">Admin token</Label>
+            <Input
+              id="admin-token"
+              className="font-mono"
+              placeholder="Admin token"
+              autoComplete="off"
+              spellCheck={false}
+              value={typed ?? saved}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          </div>
+        )}
 
         <form
           className="grid gap-2"
@@ -116,7 +135,7 @@ export function ManageLink({
             <Button
               type="submit"
               variant="outline"
-              disabled={busy || !token || !destination.trim()}
+              disabled={busy || !canManage || !destination.trim()}
             >
               <Link2 />
               Update
@@ -129,7 +148,7 @@ export function ManageLink({
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
-            disabled={busy || !token}
+            disabled={busy || !canManage}
             onClick={toggle}
           >
             {link.disabled ? <Power /> : <PowerOff />}
@@ -137,7 +156,7 @@ export function ManageLink({
           </Button>
           <Button
             variant="destructive"
-            disabled={busy || !token}
+            disabled={busy || !canManage}
             onClick={remove}
           >
             <Trash2 />

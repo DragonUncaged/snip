@@ -19,6 +19,10 @@ type Config struct {
 	// HashSecret salts visitor IP hashes. Random per boot if unset, which is
 	// fine for a single instance (hashes only need to be stable per day).
 	HashSecret string
+	// ClerkPublishableKey turns on accounts: creating a link then needs a
+	// signed-in Clerk user. Empty means no accounts. The frontend build reads
+	// the same variable, hence the NEXT_PUBLIC_ name.
+	ClerkPublishableKey string
 }
 
 func Load() (*Config, error) {
@@ -28,11 +32,16 @@ func Load() (*Config, error) {
 		Port:        getenv("PORT", "8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		HashSecret:  os.Getenv("HASH_SECRET"),
+
+		ClerkPublishableKey: os.Getenv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"),
 	}
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
-	cfg.BaseURL = strings.TrimSuffix(getenv("BASE_URL", "http://localhost:"+cfg.Port), "/")
+	// Render tells a service its own public URL, so BASE_URL is only needed
+	// there for a custom domain.
+	cfg.BaseURL = strings.TrimSuffix(
+		getenv("BASE_URL", getenv("RENDER_EXTERNAL_URL", "http://localhost:"+cfg.Port)), "/")
 	if cfg.HashSecret == "" {
 		b := make([]byte, 16)
 		if _, err := rand.Read(b); err != nil {

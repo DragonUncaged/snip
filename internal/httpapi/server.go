@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"path"
@@ -25,10 +26,11 @@ import (
 // LinkStore is the persistence the HTTP layer needs. *store.Store is the real
 // implementation; tests substitute an in-memory one.
 type LinkStore interface {
-	CreateLink(ctx context.Context, target, alias string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error)
+	CreateLink(ctx context.Context, target, alias, ownerID string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error)
 	GetLinkByCode(ctx context.Context, code string) (*store.Link, error)
-	UpdateLink(ctx context.Context, code, adminToken string, patch store.LinkPatch) (*store.Link, error)
-	DeleteLink(ctx context.Context, code, adminToken string) error
+	ListLinks(ctx context.Context, ownerID string) ([]store.Link, error)
+	UpdateLink(ctx context.Context, code string, cred store.Credential, patch store.LinkPatch) (*store.Link, error)
+	DeleteLink(ctx context.Context, code string, cred store.Credential) error
 	LinkStats(ctx context.Context, linkID int64) (*store.Stats, error)
 }
 
@@ -37,16 +39,24 @@ type ClickRecorder interface {
 	Record(store.Click)
 }
 
+// Authenticator turns a session token into the user it belongs to.
+type Authenticator interface {
+	UserID(ctx context.Context, token string) (string, error)
+}
+
 type Server struct {
 	cfg      *config.Config
 	st       LinkStore
 	cache    *cache.Cache
 	recorder ClickRecorder
 	web      fs.FS
+	auth     Authenticator // nil when accounts are off
 }
 
-func New(cfg *config.Config, st LinkStore, c *cache.Cache, rec ClickRecorder, web fs.FS) *Server {
-	return &Server{cfg: cfg, st: st, cache: c, recorder: rec, web: web}
+// New builds the server. auth may be nil, which turns accounts off: anyone can
+// create links, and they are managed by admin token alone.
+func New(cfg *config.Config, st LinkStore, c *cache.Cache, rec ClickRecorder, web fs.FS, auth Authenticator) *Server {
+	return &Server{cfg: cfg, st: st, cache: c, recorder: rec, web: web, auth: auth}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -65,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/healthz", s.handleHealth)
 		r.With(writeLimit.middleware).Post("/links", s.handleCreateLink)
+		r.Get("/links", s.handleListLinks)
 		r.Get("/links/{code}", s.handleGetLink)
 		r.Get("/links/{code}/stats", s.handleStats)
 		r.Get("/links/{code}/qr", s.handleQR)
@@ -127,6 +138,23 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, name string
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	http.ServeFileFS(w, r, s.web, name)
+}
+
+// userID returns the signed-in user behind a request, or "" when accounts are
+// off, no session token was sent, or the token is not valid. The token comes
+// from the Authorization header and never from a cookie, so other sites cannot
+// make a browser act as its user.
+func (s *Server) userID(r *http.Request) string {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if s.auth == nil || !ok {
+		return ""
+	}
+	id, err := s.auth.UserID(r.Context(), token)
+	if err != nil {
+		slog.Warn("session token refused", "err", err)
+		return ""
+	}
+	return id
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

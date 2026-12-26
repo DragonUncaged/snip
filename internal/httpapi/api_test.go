@@ -31,7 +31,7 @@ type memStore struct {
 	links  map[string]store.Link
 }
 
-func (m *memStore) CreateLink(_ context.Context, target, alias string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error) {
+func (m *memStore) CreateLink(_ context.Context, target, alias, ownerID string, expiresAt *time.Time, maxClicks *int64) (*store.Link, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.nextID++
@@ -50,6 +50,7 @@ func (m *memStore) CreateLink(_ context.Context, target, alias string, expiresAt
 		CreatedAt:  time.Now(),
 		ExpiresAt:  expiresAt,
 		MaxClicks:  maxClicks,
+		OwnerID:    ownerID,
 	}
 	m.links[code] = l
 	return &l, nil
@@ -65,11 +66,29 @@ func (m *memStore) GetLinkByCode(_ context.Context, code string) (*store.Link, e
 	return &l, nil
 }
 
-func (m *memStore) UpdateLink(_ context.Context, code, adminToken string, p store.LinkPatch) (*store.Link, error) {
+func (m *memStore) ListLinks(_ context.Context, ownerID string) ([]store.Link, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.Link{}
+	for _, l := range m.links {
+		if l.OwnerID == ownerID {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// mayManage mirrors the WHERE clause of the real store.
+func mayManage(l store.Link, cred store.Credential) bool {
+	return (cred.AdminToken != "" && l.AdminToken == cred.AdminToken) ||
+		(cred.UserID != "" && l.OwnerID == cred.UserID)
+}
+
+func (m *memStore) UpdateLink(_ context.Context, code string, cred store.Credential, p store.LinkPatch) (*store.Link, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l, ok := m.links[code]
-	if !ok || l.AdminToken != adminToken {
+	if !ok || !mayManage(l, cred) {
 		return nil, store.ErrNotFound
 	}
 	if p.TargetURL != nil {
@@ -82,11 +101,11 @@ func (m *memStore) UpdateLink(_ context.Context, code, adminToken string, p stor
 	return &l, nil
 }
 
-func (m *memStore) DeleteLink(_ context.Context, code, adminToken string) error {
+func (m *memStore) DeleteLink(_ context.Context, code string, cred store.Credential) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l, ok := m.links[code]
-	if !ok || l.AdminToken != adminToken {
+	if !ok || !mayManage(l, cred) {
 		return store.ErrNotFound
 	}
 	delete(m.links, code)
@@ -132,6 +151,11 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWithAuth(t, nil)
+}
+
+func newEnvWithAuth(t *testing.T, auth Authenticator) *env {
+	t.Helper()
 	st := &memStore{links: map[string]store.Link{}}
 	rec := &memRecorder{}
 	web := fstest.MapFS{
@@ -140,7 +164,7 @@ func newEnv(t *testing.T) *env {
 		"_next/static/app.js": {Data: []byte("console.log(1)")},
 	}
 	cfg := &config.Config{Port: "8080", BaseURL: testBase, HashSecret: "test-secret"}
-	srv := New(cfg, st, cache.New(100, time.Minute, st.GetLinkByCode), rec, web)
+	srv := New(cfg, st, cache.New(100, time.Minute, st.GetLinkByCode), rec, web, auth)
 	return &env{h: srv.Handler(), st: st, rec: rec}
 }
 
