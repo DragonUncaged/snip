@@ -7,6 +7,7 @@ services:
     name: snip
     runtime: docker
     plan: free
+    region: singapore # next to the Neon database (aws-ap-southeast-1)
     healthCheckPath: /api/healthz
     envVars:
       - key: PORT
