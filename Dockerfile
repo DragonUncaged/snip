@@ -8,7 +8,10 @@ RUN npm install -g pnpm@11
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm build
+# Public by design. Must match the value the server gets at runtime; leave both
+# empty to run without accounts.
+ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=""
+RUN NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" pnpm build
 
 # --- Stage 2: backend --------------------------------------------------------
 FROM golang:1.25-alpine AS server

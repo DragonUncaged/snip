@@ -1,5 +1,5 @@
 # Render blueprint. Push this repo to GitHub, then on render.com:
-# New -> Blueprint -> pick the repo. Set DATABASE_URL and BASE_URL when asked.
+# New -> Blueprint -> pick the repo, and fill in the two values it asks for.
 # The free plan sleeps after idle periods (cold start ~30s) — fine for a demo,
 # upgrade the plan for real traffic.
 services:
@@ -12,8 +12,11 @@ services:
       - key: PORT
         value: "8080"
       - key: DATABASE_URL
-        sync: false # paste the Supabase session-pooler URL in the dashboard
-      - key: BASE_URL
-        sync: false # https://<service>.onrender.com (or your custom domain)
+        sync: false # Neon connection string (Neon console -> Connect)
+      # Clerk publishable key (pk_...). Render also hands it to the Docker
+      # build, where the frontend picks it up. Set BASE_URL as well once the
+      # service has a custom domain; until then Render's own URL is used.
+      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        sync: false
       - key: HASH_SECRET
         generateValue: true

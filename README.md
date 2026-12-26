@@ -6,7 +6,7 @@
 ![Docker](https://img.shields.io/badge/Docker-distroless_~15MB-2496ED?logo=docker&logoColor=white)
 
 A production-shaped URL shortener: **Go** backend, **Next.js + shadcn/ui**
-frontend, **Supabase Postgres** storage. One binary serves the API, the
+frontend, **Neon Postgres** storage, **Clerk** sign-in. One binary serves the API, the
 redirects, and the embedded web UI.
 
 <p align="center">
@@ -37,9 +37,13 @@ redirects, and the embedded web UI.
   day of cache; downloadable as a PNG from the UI.
 - **Expiring URLs** — by timestamp and/or max click count; expired links
   serve `410 Gone`.
-- **Link management** — the admin token returned at creation lets the owner
-  switch a link off and on, point it at a new destination (same short code,
-  same analytics), or delete it. No accounts.
+- **Accounts** — sign in with Clerk to create links, see them on every device,
+  and manage them. Visitors never need an account. The server checks session
+  tokens against Clerk's public keys, so it holds no Clerk secret. Leave the
+  Clerk key out and the app runs without accounts.
+- **Link management** — the owner can switch a link off and on, point it at a
+  new destination (same short code, same analytics), or delete it. The admin
+  token returned at creation does the same for scripts.
 - **Read caching** — in-process LRU with 60s TTL, singleflight collapse of
   concurrent misses, and negative caching so unknown codes can't hammer
   Postgres.
@@ -58,19 +62,18 @@ redirects, and the embedded web UI.
                        │  └── async click recorder    ││
                        └───────────────┬──────────────┼┘
                                        ▼              ▼ (miss/flush)
-                              Supabase Postgres, schema "shortener"
+                              Neon Postgres, schema "shortener"
                               (links, link_clicks partitioned by month)
 ```
 
-Everything for this app lives in the dedicated **`shortener` schema** of the
-shared Supabase database, so it stays cleanly separated from other projects.
-RLS is enabled with no policies, which blocks Supabase's public PostgREST API
-entirely — only the Go server (direct Postgres connection) can touch the data.
+Everything for this app lives in a dedicated **`shortener` schema**, so it can
+share a database with other projects. RLS is enabled with no policies, so only
+the Go server (which connects as the table owner) can touch the data.
 
 ## Run locally
 
 ```bash
-cp .env.example .env       # paste your Supabase session-pooler DATABASE_URL
+cp .env.example .env       # paste your Neon DATABASE_URL and Clerk key
 make build                 # builds web UI, embeds it, compiles the binary
 ./bin/snip                 # http://localhost:8080
 ```
@@ -85,17 +88,19 @@ For frontend iteration, run both dev servers (`make dev-api`, `make dev-web`)
 
 | Method | Path                    | Notes                                             |
 | ------ | ----------------------- | ------------------------------------------------- |
-| POST   | `/api/links`            | `{url, alias?, expires_in_minutes?, max_clicks?}` |
+| POST   | `/api/links`            | `{url, alias?, expires_in_minutes?, max_clicks?}`, signed in |
+| GET    | `/api/links`            | Your own links, signed in                         |
 | GET    | `/{code}`               | 302 redirect (+ analytics)                        |
 | GET    | `/api/links/{code}`     | Link metadata                                     |
 | GET    | `/api/links/{code}/stats` | Totals, 30-day series, breakdowns               |
 | GET    | `/api/links/{code}/qr`  | PNG, `?size=64..2048`                             |
-| PATCH  | `/api/links/{code}`     | `{url?, disabled?}`, requires `X-Admin-Token`     |
-| DELETE | `/api/links/{code}`     | Requires `X-Admin-Token`                          |
+| PATCH  | `/api/links/{code}`     | `{url?, disabled?}`, owner or `X-Admin-Token`     |
+| DELETE | `/api/links/{code}`     | Owner or `X-Admin-Token`                          |
 
-Creation returns an `admin_token` once; it's the only credential for editing,
-disabling or deleting the link (no accounts). A wrong token and an unknown
-code get the same `404`, so the API can't be used to probe which codes exist.
+"Signed in" means a Clerk session token in `Authorization: Bearer …`. Creation
+also returns an `admin_token`, once; it manages that one link without a session,
+and is the only credential when accounts are off. A wrong credential and an
+unknown code get the same `404`.
 
 ## Tests
 
@@ -113,12 +118,17 @@ race detector, and the frontend lint and build on every push.
 The Docker image is distroless, ~15 MB, and runs anywhere:
 
 - **Render** — push to GitHub, create a Blueprint from `render.yaml`, paste
-  `DATABASE_URL`/`BASE_URL`. Free tier works (sleeps when idle).
+  `DATABASE_URL` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Free tier works
+  (sleeps when idle).
 - **Fly.io** — `fly launch --copy-config --no-deploy`, set secrets as
-  commented in `fly.toml`, `fly deploy`. Pick region `sin` next to the
-  Supabase project.
+  commented in `fly.toml`, `fly deploy`. Pick the region next to the database.
 - Anything else that runs a container: set `DATABASE_URL`, `BASE_URL`,
-  `HASH_SECRET`, expose port 8080.
+  `HASH_SECRET`, expose port 8080. For accounts, pass
+  `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` both as a build argument and at runtime.
+
+A Clerk *development* key (`pk_test_…`) works on any URL but is capped at 100
+users. A *production* key (`pk_live_…`) needs a domain you own; Clerk does not
+support `*.onrender.com` for those.
 
 ## Scaling notes (and honest current answers)
 
@@ -139,8 +149,7 @@ local LRUs — not moving reads to Redis.
 **Read replicas.** Redirect traffic is ~100% reads and tolerates staleness,
 so it's the textbook replica candidate: point the cache-miss lookup at a
 replica connection string and keep writes (creates, click flushes) on the
-primary. Supabase offers read replicas on paid tiers; the code change is one
-extra pool in `store.New`.
+primary. Neon offers read replicas; the code change is one extra pool in `store.New`.
 
 **Partitioning.** Already real: `link_clicks` is range-partitioned by month
 (`link_clicks_2026_07`, ...) with partitions pre-created by the server daily.
@@ -169,6 +178,7 @@ would be all maintenance, no leverage.
 cmd/server/          entrypoint
 internal/base62/     bijective ID <-> code mapping
 internal/config/     environment + .env loading
+internal/auth/       Clerk session token verification
 internal/store/      Postgres access (pgx), embedded migrations
 internal/cache/      LRU + TTL + singleflight + negative caching
 internal/analytics/  buffered batch click recorder

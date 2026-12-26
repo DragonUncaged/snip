@@ -1,5 +1,5 @@
 -- Snip URL shortener. Lives in its own schema so it never mixes with other
--- projects sharing this Supabase database.
+-- projects sharing the database.
 create schema if not exists shortener;
 
 create table if not exists shortener.links (
@@ -54,6 +54,7 @@ end $$ language plpgsql;
 select shortener.ensure_click_partitions();
 
 -- The Go server connects as the table owner, which bypasses RLS. Enabling it
--- (with no policies) blocks Supabase's PostgREST/anon roles entirely.
+-- (with no policies) keeps every other role out, including the public REST roles
+-- some hosts add.
 alter table shortener.links enable row level security;
 alter table shortener.link_clicks enable row level security;

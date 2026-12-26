@@ -1,9 +1,9 @@
-# Fly.io deployment. Singapore is the closest region to the Supabase project
-# (ap-southeast-1), which keeps redirect DB lookups on cache miss fast.
+# Fly.io deployment. Pick the region closest to the database, which keeps
+# redirect lookups on a cache miss fast.
 #
 #   fly launch --copy-config --no-deploy
-#   fly secrets set DATABASE_URL='postgresql://...' BASE_URL='https://<app>.fly.dev' HASH_SECRET="$(openssl rand -hex 16)"
-#   fly deploy
+#   fly secrets set DATABASE_URL='postgresql://...' BASE_URL='https://<app>.fly.dev' HASH_SECRET="$(openssl rand -hex 16)" NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_...
+#   fly deploy --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_...
 
 app = "snip-links"
 primary_region = "sin"
