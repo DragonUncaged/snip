@@ -5,6 +5,14 @@ import { Link2, Power, PowerOff, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAccount } from "@/components/account";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -154,14 +162,39 @@ export function ManageLink({
             {link.disabled ? <Power /> : <PowerOff />}
             {link.disabled ? "Enable link" : "Disable link"}
           </Button>
-          <Button
-            variant="destructive"
-            disabled={busy || !canManage}
-            onClick={remove}
-          >
-            <Trash2 />
-            Delete
-          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={
+                <Button variant="destructive" disabled={busy || !canManage} />
+              }
+            >
+              <Trash2 />
+              Delete
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <div className="grid gap-1.5">
+                <AlertDialogTitle className="break-all">
+                  Delete /{link.code}?
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  This permanently deletes the short link and its analytics.
+                  Anyone who opens it will get a &ldquo;not found&rdquo; page.
+                </AlertDialogDescription>
+              </div>
+              {/* Cancel comes first so that it gets the focus on opening. */}
+              <div className="flex justify-end gap-2">
+                <AlertDialogClose render={<Button variant="outline" />}>
+                  Cancel
+                </AlertDialogClose>
+                <AlertDialogClose
+                  render={<Button variant="destructive" disabled={busy} />}
+                  onClick={remove}
+                >
+                  Delete link
+                </AlertDialogClose>
+              </div>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
         <p className="text-muted-foreground text-xs">
           Disabling stops the redirect but keeps the short code and its

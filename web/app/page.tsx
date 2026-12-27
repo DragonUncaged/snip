@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/accordion";
 
 import { createLink, type LinkInfo } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 import { removeRecent, saveRecent, useRecentLinks } from "@/lib/recent";
 
 const EXPIRY_OPTIONS = [
@@ -221,9 +222,13 @@ export default function Home() {
       {result && (
         <Card className="mt-6 border-primary/40">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2">
               Your link is live
-              {result.expires_at && <Badge variant="secondary">expiring</Badge>}
+              {result.expires_at && (
+                <Badge variant="secondary">
+                  expires {formatDateTime(result.expires_at)}
+                </Badge>
+              )}
               {result.max_clicks && (
                 <Badge variant="secondary">{result.max_clicks} clicks max</Badge>
               )}

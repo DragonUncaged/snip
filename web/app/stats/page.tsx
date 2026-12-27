@@ -41,6 +41,7 @@ import {
   type LinkStats,
   type NameCount,
 } from "@/lib/api";
+import { formatDateTime, formatTime } from "@/lib/format";
 
 import { ManageLink } from "./manage-link";
 
@@ -52,10 +53,13 @@ function StatCard({
   icon: Icon,
   label,
   value,
+  detail,
 }: {
   icon: React.ElementType;
   label: string;
   value: React.ReactNode;
+  /** A smaller second line under the value. */
+  detail?: React.ReactNode;
 }) {
   return (
     <Card className="py-4">
@@ -65,6 +69,11 @@ function StatCard({
           {label}
         </div>
         <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
+        {detail && (
+          <div className="text-muted-foreground text-xs tabular-nums">
+            {detail}
+          </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -272,6 +281,12 @@ function StatsInner() {
                       ? new Date(data.link.expires_at).toLocaleDateString()
                       : "Never"}
                 </span>
+              }
+              detail={
+                data.link.expires_at &&
+                (data.link.max_clicks
+                  ? `Expires ${formatDateTime(data.link.expires_at)}`
+                  : formatTime(data.link.expires_at))
               }
             />
           </div>
